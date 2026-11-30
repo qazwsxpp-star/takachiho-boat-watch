@@ -3,7 +3,10 @@ import asyncio
 import json
 import os
 import re
+import ssl
+import smtplib
 import urllib.request
+from email.message import EmailMessage
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -14,6 +17,7 @@ WEEKS = {
     "2026/11/30": ["2026/12/06"],
     "2026/12/07": ["2026/12/07", "2026/12/08"],
 }
+
 
 def telegram(message):
     token = os.environ["TG_BOT_TOKEN"]
@@ -36,6 +40,54 @@ def telegram(message):
 
     if not result.get("ok"):
         raise RuntimeError("Telegram 傳送失敗")
+
+
+def email_notice(message):
+    user = os.environ.get("EMAIL_USER")
+    password = os.environ.get("EMAIL_APP_PASSWORD")
+    recipients = [
+        address.strip()
+        for address in os.environ.get("EMAIL_TO", "").split(",")
+        if address.strip()
+    ]
+
+    if not user or not password or not recipients:
+        print("Gmail 設定不完整，略過 Email 通知。")
+        return
+
+    try:
+        mail = EmailMessage()
+        mail["Subject"] = "高千穗划船船位通知"
+        mail["From"] = user
+        mail["To"] = ", ".join(recipients)
+        mail.set_content(message)
+
+        context = ssl.create_default_context()
+
+        with smtplib.SMTP_SSL(
+            "smtp.gmail.com",
+            465,
+            context=context,
+            timeout=30
+        ) as server:
+            server.login(user, password)
+            server.send_message(mail)
+
+        print("已傳送 Gmail 通知")
+
+    except Exception as error:
+        print("Gmail 傳送失敗：", error)
+
+
+def notify(message):
+    try:
+        telegram(message)
+        print("已傳送 Telegram 通知")
+    except Exception as error:
+        print("Telegram 傳送失敗：", error)
+
+    email_notice(message)
+
 
 async def check_calendar():
     results = {}
@@ -133,6 +185,7 @@ async def check_calendar():
 
     return results
 
+
 def main():
     current = asyncio.run(check_calendar())
 
@@ -145,7 +198,7 @@ def main():
     messages = []
 
     if not previous:
-        telegram(
+        notify(
             "高千穗划船監控已啟動！\n"
             "已建立第一次檢查基準。\n"
             "之後有新船位或船數變動時會通知你。"
@@ -182,8 +235,7 @@ def main():
                 )
 
     for message in messages:
-        telegram(message)
-        print("已傳送 Telegram 通知")
+        notify(message)
 
     STATE_FILE.write_text(
         json.dumps(current, ensure_ascii=False, indent=2),
@@ -191,6 +243,7 @@ def main():
     )
 
     print("檢查完成，共", len(current), "個時段。")
+
 
 if __name__ == "__main__":
     main()
