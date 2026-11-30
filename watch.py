@@ -6,6 +6,8 @@ import re
 import ssl
 import smtplib
 import urllib.request
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from email.message import EmailMessage
 from pathlib import Path
 from playwright.async_api import async_playwright
@@ -128,9 +130,7 @@ async def check_calendar():
                         `input[name="data[${name}]"]`
                     )?.value || "";
 
-                const icon = el.querySelector(
-                    ".service_icon i"
-                );
+                const icon = el.querySelector(".service_icon i");
 
                 return {
                     date: getValue("service_start_datetime"),
@@ -210,51 +210,95 @@ def main():
             STATE_FILE.read_text(encoding="utf-8")
         )
 
-    messages = []
-
     if not previous:
-        notify(
-            "高千穗划船監控已啟動！\n"
+        message = (
+            "🛶 高千穗划船監控已啟動\n"
+            "━━━━━━━━━━━━━━\n"
             "已建立第一次檢查基準。\n"
-            "之後有新船位或船數變動時會通知你。"
+            "之後有新船位、數量變動或售完時，"
+            "會彙整成一則通知。"
         )
 
-        print("第一次執行：建立基準，不通知既有船位。")
+        notify(message)
+        print("第一次執行：建立基準。")
 
     else:
+        new_available = []
+        changed = []
+        closed = []
+
         for key, item in current.items():
             old = previous.get(key, {})
 
             status = item["status"]
             old_status = old.get("status")
 
+            date = key[:10]
+            time = item["time"]
+
             if status == "available":
 
                 if old_status != "available":
-                    messages.append(
-                        f"🛶 發現可預約船位！\n"
-                        f"日期：{key[:10]}\n"
-                        f"時間：{item['time']}\n"
-                        f"剩餘：{item['boats']} 艇"
+                    new_available.append(
+                        f"📅 {date}  {time}\n"
+                        f"   剩餘：{item['boats']} 艇"
                     )
 
                 elif old.get("boats") != item["boats"]:
-                    messages.append(
-                        f"🔔 船位數量變動！\n"
-                        f"日期：{key[:10]}\n"
-                        f"時間：{item['time']}\n"
-                        f"目前剩餘：{item['boats']} 艇"
+                    changed.append(
+                        f"📅 {date}  {time}\n"
+                        f"   剩餘：{item['boats']} 艇"
                     )
 
             elif old_status == "available" and status == "closed":
-                messages.append(
-                    f"⚠️ 船位已售完或截止\n"
-                    f"日期：{key[:10]}\n"
-                    f"時間：{item['time']}"
+                closed.append(
+                    f"📅 {date}  {time}"
                 )
 
-    for message in messages:
-        notify(message)
+        sections = []
+
+        if new_available:
+            sections.append(
+                "🟢 新增可預約船位\n"
+                + "\n".join(new_available)
+            )
+
+        if changed:
+            sections.append(
+                "🔔 船位數量變動\n"
+                + "\n".join(changed)
+            )
+
+        if closed:
+            sections.append(
+                "🔴 已售完／截止\n"
+                + "\n".join(closed)
+            )
+
+        if sections:
+            taipei_time = datetime.now(
+                ZoneInfo("Asia/Taipei")
+            ).strftime("%H:%M")
+
+            total = (
+                len(new_available)
+                + len(changed)
+                + len(closed)
+            )
+
+            message = (
+                "🛶 高千穗船位更新\n"
+                "━━━━━━━━━━━━━━\n"
+                + "\n\n".join(sections)
+                + "\n\n━━━━━━━━━━━━━━\n"
+                + f"本次共 {total} 個時段變動\n"
+                + f"更新時間：{taipei_time}"
+            )
+
+            notify(message)
+
+        else:
+            print("本次沒有船位變動，不發送通知。")
 
     STATE_FILE.write_text(
         json.dumps(current, ensure_ascii=False, indent=2),
