@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "3,13,23,33,43,53 * * * *"
+
 permissions:
   contents: write
 
@@ -34,6 +35,9 @@ jobs:
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: python watch.py
 
       - name: Save monitoring state
