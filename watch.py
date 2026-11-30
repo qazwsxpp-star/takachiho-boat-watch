@@ -9,5 +9,5 @@ with sync_playwright() as p:
     page.wait_for_timeout(3000)
     text = page.inner_text("body")
     print("=== 網頁載入成功，前 500 字預覽 ===")
-    print(text[:500])
+    print(text[:12000])
     browser.close()
