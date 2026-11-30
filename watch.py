@@ -3,12 +3,9 @@ import asyncio
 import json
 import os
 import re
-import ssl
-import smtplib
 import urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from email.message import EmailMessage
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -44,58 +41,12 @@ def telegram(message):
         raise RuntimeError("Telegram 傳送失敗")
 
 
-def email_notice(message):
-    user = os.environ.get("EMAIL_USER")
-    password = os.environ.get("EMAIL_APP_PASSWORD")
-    recipients = [
-        address.strip()
-        for address in os.environ.get("EMAIL_TO", "").split(",")
-        if address.strip()
-    ]
-
-    if not user or not password or not recipients:
-        print("Gmail 設定不完整，略過 Email 通知。")
-        return
-
-    try:
-        mail = EmailMessage()
-        mail["Subject"] = "高千穗划船船位通知"
-        mail["From"] = user
-        mail["To"] = ", ".join(recipients)
-        mail.set_content(message)
-
-        context = ssl.create_default_context()
-
-        with smtplib.SMTP(
-            "smtp.gmail.com",
-            587,
-            timeout=30
-        ) as server:
-            server.ehlo()
-            server.starttls(context=context)
-            server.ehlo()
-            server.login(user, password)
-            server.send_message(mail)
-
-        print("Gmail 傳送成功")
-
-    except Exception as error:
-        print(
-            "Gmail 傳送失敗："
-            + type(error).__name__
-            + ": "
-            + str(error)
-        )
-
-
 def notify(message):
     try:
         telegram(message)
         print("Telegram 傳送成功")
     except Exception as error:
         print("Telegram 傳送失敗：", error)
-
-    email_notice(message)
 
 
 async def check_calendar():
