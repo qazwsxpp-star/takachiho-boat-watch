@@ -4,60 +4,70 @@ from playwright.async_api import async_playwright
 
 URL = "https://eipro.jp/takachiho1/eventCalendars/index"
 
-WEEKS = [
-    ("2026/11/30", "12/6"),
-    ("2026/12/07", "12/7、12/8"),
-]
-
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page()
 
-        print("正在開啟高千穗預約網站...")
-        await page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+        await page.goto(
+            URL,
+            wait_until="domcontentloaded",
+            timeout=60000
+        )
         await page.wait_for_timeout(8000)
 
-        for week_date, target_days in WEEKS:
+        for week in ["2026/11/30", "2026/12/07"]:
             print("\n" + "=" * 50)
-            print(f"正在檢查：{target_days}")
+            print("檢查週次：", week)
             print("=" * 50)
 
             selector = page.locator(
-                f'select:has(option[value="{week_date}"])'
+                f'select:has(option[value="{week}"])'
             )
 
-            if await selector.count() == 0:
-                print("找不到週選單：", week_date)
-                continue
-
-            await selector.first.select_option(value=week_date)
+            await selector.first.select_option(value=week)
             await page.wait_for_timeout(8000)
 
-            print("\n--- 日曆文字 ---")
-            body_text = await page.locator("body").inner_text()
-            print(body_text[-5000:])
+            result = await page.locator(
+                ".service_remain"
+            ).evaluate_all("""
+                elements => elements.map((el, index) => {
+                    let current = el;
+                    const ancestors = [];
 
-            print("\n--- 船位文字及附近 HTML ---")
+                    for (let i = 0; i < 7 && current; i++) {
+                        ancestors.push({
+                            level: i,
+                            tag: current.tagName,
+                            id: current.id,
+                            class: current.className,
+                            text: (current.innerText || "")
+                                .trim()
+                                .slice(0, 500),
+                            html: current.outerHTML.slice(0, 3000)
+                        });
+                        current = current.parentElement;
+                    }
 
-            for frame in page.frames:
-                try:
-                    result = await frame.locator("body").evaluate("""
-                        el => {
-                            const all = [...el.querySelectorAll('*')];
-                            return all
-                              .filter(x => x.children.length === 0)
-                              .filter(x => /残|艇|満席|予約|×|砂時計/.test(x.textContent.trim()))
-                              .map(x => ({
-                                  text: x.textContent.trim(),
-                                  html: x.parentElement?.parentElement?.outerHTML?.slice(0, 1800)
-                              }))
-                              .slice(0, 100);
-                        }
-                    """)
-                    print(result)
-                except Exception as e:
-                    print("讀取失敗：", str(e))
+                    return {
+                        index,
+                        boat: el.innerText.trim(),
+                        ancestors
+                    };
+                })
+            """)
+
+            print("船位筆數：", len(result))
+
+            for item in result:
+                print("\n船位：", item["boat"])
+                for ancestor in item["ancestors"]:
+                    print("\n--- 上層", ancestor["level"], "---")
+                    print("TAG:", ancestor["tag"])
+                    print("ID:", ancestor["id"])
+                    print("CLASS:", ancestor["class"])
+                    print("TEXT:", ancestor["text"])
+                    print("HTML:", ancestor["html"])
 
         await browser.close()
 
