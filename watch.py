@@ -64,25 +64,32 @@ def email_notice(message):
 
         context = ssl.create_default_context()
 
-        with smtplib.SMTP_SSL(
+        with smtplib.SMTP(
             "smtp.gmail.com",
-            465,
-            context=context,
+            587,
             timeout=30
         ) as server:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
             server.login(user, password)
             server.send_message(mail)
 
-        print("已傳送 Gmail 通知")
+        print("Gmail 傳送成功")
 
     except Exception as error:
-        print("Gmail 傳送失敗：", error)
+        print(
+            "Gmail 傳送失敗："
+            + type(error).__name__
+            + ": "
+            + str(error)
+        )
 
 
 def notify(message):
     try:
         telegram(message)
-        print("已傳送 Telegram 通知")
+        print("Telegram 傳送成功")
     except Exception as error:
         print("Telegram 傳送失敗：", error)
 
@@ -97,17 +104,20 @@ async def check_calendar():
         page = await browser.new_page()
 
         print("開啟高千穗預約網站...")
+
         await page.goto(
             URL,
             wait_until="domcontentloaded",
             timeout=60000
         )
+
         await page.wait_for_timeout(8000)
 
         for week, dates in WEEKS.items():
             selector = page.locator(
                 f'select:has(option[value="{week}"])'
             )
+
             await selector.first.select_option(value=week)
             await page.wait_for_timeout(8000)
 
@@ -150,18 +160,22 @@ async def check_calendar():
 
                     if remain:
                         match = re.search(r"(\d+)", remain)
+
                         if match:
                             status = "available"
                             boats = int(match.group(1))
                         else:
                             status = "unknown"
                             boats = None
+
                     elif "fa-times" in icon:
                         status = "closed"
                         boats = 0
+
                     elif "fa-hourglass" in icon:
                         status = "not_open"
                         boats = None
+
                     else:
                         status = "unknown"
                         boats = None
@@ -190,6 +204,7 @@ def main():
     current = asyncio.run(check_calendar())
 
     previous = {}
+
     if STATE_FILE.exists():
         previous = json.loads(
             STATE_FILE.read_text(encoding="utf-8")
@@ -203,15 +218,18 @@ def main():
             "已建立第一次檢查基準。\n"
             "之後有新船位或船數變動時會通知你。"
         )
+
         print("第一次執行：建立基準，不通知既有船位。")
 
     else:
         for key, item in current.items():
             old = previous.get(key, {})
+
             status = item["status"]
             old_status = old.get("status")
 
             if status == "available":
+
                 if old_status != "available":
                     messages.append(
                         f"🛶 發現可預約船位！\n"
@@ -219,6 +237,7 @@ def main():
                         f"時間：{item['time']}\n"
                         f"剩餘：{item['boats']} 艇"
                     )
+
                 elif old.get("boats") != item["boats"]:
                     messages.append(
                         f"🔔 船位數量變動！\n"
