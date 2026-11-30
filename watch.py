@@ -1,42 +1,196 @@
 
 import asyncio
+import json
+import os
+import re
+import urllib.request
+from pathlib import Path
 from playwright.async_api import async_playwright
 
 URL = "https://eipro.jp/takachiho1/eventCalendars/index"
+STATE_FILE = Path("state.json")
 
-async def main():
+WEEKS = {
+    "2026/11/30": ["2026/12/06"],
+    "2026/12/07": ["2026/12/07", "2026/12/08"],
+}
+
+def telegram(message):
+    token = os.environ["TG_BOT_TOKEN"]
+    chat_id = os.environ["TG_CHAT_ID"]
+
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    data = json.dumps({
+        "chat_id": chat_id,
+        "text": message
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"}
+    )
+
+    with urllib.request.urlopen(req, timeout=30) as response:
+        result = json.loads(response.read().decode("utf-8"))
+
+    if not result.get("ok"):
+        raise RuntimeError("Telegram 傳送失敗")
+
+async def check_calendar():
+    results = {}
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page()
 
-        await page.goto(URL, wait_until="domcontentloaded", timeout=60000)
-        await page.wait_for_timeout(8000)
-
-        selector = page.locator(
-            'select:has(option[value="2026/12/07"])'
+        print("開啟高千穗預約網站...")
+        await page.goto(
+            URL,
+            wait_until="domcontentloaded",
+            timeout=60000
         )
-        await selector.first.select_option(value="2026/12/07")
         await page.wait_for_timeout(8000)
 
-        events = await page.locator("a.fc-event").evaluate_all("""
-        elements => elements.filter(el => {
-            const date = el.querySelector(
-                'input[name="data[service_start_datetime]"]'
-            )?.value || "";
-            return date.startsWith("2026/12/08");
-        }).slice(0, 3).map(el => ({
-            html: el.outerHTML,
-            parent: el.parentElement?.outerHTML?.slice(0, 2000) || ""
-        }))
-        """)
+        for week, dates in WEEKS.items():
+            selector = page.locator(
+                f'select:has(option[value="{week}"])'
+            )
+            await selector.first.select_option(value=week)
+            await page.wait_for_timeout(8000)
 
-        print("===== 12/8 時段原始 HTML =====")
-        for i, item in enumerate(events, 1):
-            print("\\n--- 時段", i, "---")
-            print(item["html"])
-            print("\\n--- 外層日曆結構 ---")
-            print(item["parent"])
+            events = await page.locator("a.fc-event").evaluate_all("""
+            elements => elements.map(el => {
+                const getValue = name =>
+                    el.querySelector(
+                        `input[name="data[${name}]"]`
+                    )?.value || "";
+
+                const icon = el.querySelector(
+                    ".service_icon i"
+                );
+
+                return {
+                    date: getValue("service_start_datetime"),
+                    time: el.querySelector(".fc-time")
+                        ?.getAttribute("data-full") || "",
+                    remain: el.querySelector(".service_remain")
+                        ?.innerText.trim() || "",
+                    icon: icon?.className || ""
+                };
+            })
+            """)
+
+            for date in dates:
+                day_events = [
+                    event for event in events
+                    if event["date"].startswith(date)
+                ]
+
+                if not day_events:
+                    raise RuntimeError(
+                        f"{date} 沒有讀到日曆資料，停止更新狀態"
+                    )
+
+                for event in day_events:
+                    remain = event["remain"]
+                    icon = event["icon"]
+
+                    if remain:
+                        match = re.search(r"(\d+)", remain)
+                        if match:
+                            status = "available"
+                            boats = int(match.group(1))
+                        else:
+                            status = "unknown"
+                            boats = None
+                    elif "fa-times" in icon:
+                        status = "closed"
+                        boats = 0
+                    elif "fa-hourglass" in icon:
+                        status = "not_open"
+                        boats = None
+                    else:
+                        status = "unknown"
+                        boats = None
+
+                    key = event["date"]
+
+                    results[key] = {
+                        "status": status,
+                        "boats": boats,
+                        "time": event["time"]
+                    }
+
+                    print(
+                        key,
+                        event["time"],
+                        status,
+                        boats
+                    )
 
         await browser.close()
 
-asyncio.run(main())
+    return results
+
+def main():
+    current = asyncio.run(check_calendar())
+
+    previous = {}
+    if STATE_FILE.exists():
+        previous = json.loads(
+            STATE_FILE.read_text(encoding="utf-8")
+        )
+
+    messages = []
+
+    if not previous:
+        telegram(
+            "高千穗划船監控已啟動！\n"
+            "已建立第一次檢查基準。\n"
+            "之後有新船位或船數變動時會通知你。"
+        )
+        print("第一次執行：建立基準，不通知既有船位。")
+
+    else:
+        for key, item in current.items():
+            old = previous.get(key, {})
+            status = item["status"]
+            old_status = old.get("status")
+
+            if status == "available":
+                if old_status != "available":
+                    messages.append(
+                        f"🛶 發現可預約船位！\n"
+                        f"日期：{key[:10]}\n"
+                        f"時間：{item['time']}\n"
+                        f"剩餘：{item['boats']} 艇"
+                    )
+                elif old.get("boats") != item["boats"]:
+                    messages.append(
+                        f"🔔 船位數量變動！\n"
+                        f"日期：{key[:10]}\n"
+                        f"時間：{item['time']}\n"
+                        f"目前剩餘：{item['boats']} 艇"
+                    )
+
+            elif old_status == "available" and status == "closed":
+                messages.append(
+                    f"⚠️ 船位已售完或截止\n"
+                    f"日期：{key[:10]}\n"
+                    f"時間：{item['time']}"
+                )
+
+    for message in messages:
+        telegram(message)
+        print("已傳送 Telegram 通知")
+
+    STATE_FILE.write_text(
+        json.dumps(current, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+
+    print("檢查完成，共", len(current), "個時段。")
+
+if __name__ == "__main__":
+    main()
