@@ -151,112 +151,84 @@ async def check_calendar():
     return results
 
 
+def build_message(current):
+    available = []
+
+    for key, item in current.items():
+        if (
+            item.get("status") == "available"
+            and item.get("boats") is not None
+            and item.get("time")
+        ):
+            date = key[:10].replace("-", "/")
+
+            available.append({
+                "date": date,
+                "time": item["time"],
+                "boats": item["boats"],
+                "sort_key": key
+            })
+
+    available.sort(
+        key=lambda item: (item["sort_key"], item["time"])
+    )
+
+    sections = []
+    by_date = {}
+
+    for item in available:
+        by_date.setdefault(item["date"], []).append(item)
+
+    for date, items in by_date.items():
+        lines = [
+            f"📅 {date}"
+        ]
+
+        for item in items:
+            lines.append(
+                f"  {item['time']}｜剩餘 {item['boats']} 艇"
+            )
+
+        sections.append("\n".join(lines))
+
+    taipei_time = datetime.now(
+        ZoneInfo("Asia/Taipei")
+    ).strftime("%Y/%m/%d %H:%M")
+
+    if sections:
+        availability_text = "\n\n".join(sections)
+    else:
+        availability_text = "目前沒有可預約時段。"
+
+    return (
+        "🛶 高千穗目前可預約船位\n"
+        "━━━━━━━━━━━━━━\n"
+        f"{availability_text}\n"
+        "━━━━━━━━━━━━━━\n"
+        f"更新時間：{taipei_time}"
+    )
+
+
 def main():
     current = asyncio.run(check_calendar())
 
-    previous = {}
+    # 每次都傳送目前完整可預約清單
+    message = build_message(current)
+    notify(message)
 
-    if STATE_FILE.exists():
-        previous = json.loads(
-            STATE_FILE.read_text(encoding="utf-8")
-        )
-
-    if not previous:
-        message = (
-            "🛶 高千穗划船監控已啟動\n"
-            "━━━━━━━━━━━━━━\n"
-            "已建立第一次檢查基準。\n"
-            "之後有新船位、數量變動或售完時，"
-            "會彙整成一則通知。"
-        )
-
-        notify(message)
-        print("第一次執行：建立基準。")
-
-    else:
-        new_available = []
-        changed = []
-        closed = []
-
-        for key, item in current.items():
-            old = previous.get(key, {})
-
-            status = item["status"]
-            old_status = old.get("status")
-
-            date = key[:10]
-            time = item["time"]
-
-            if status == "available":
-
-                if old_status != "available":
-                    new_available.append(
-                        f"📅 {date}  {time}\n"
-                        f"   剩餘：{item['boats']} 艇"
-                    )
-
-                elif old.get("boats") != item["boats"]:
-                    changed.append(
-                        f"📅 {date}  {time}\n"
-                        f"   剩餘：{item['boats']} 艇"
-                    )
-
-            elif old_status == "available" and status == "closed":
-                closed.append(
-                    f"📅 {date}  {time}"
-                )
-
-        sections = []
-
-        if new_available:
-            sections.append(
-                "🟢 新增可預約船位\n"
-                + "\n".join(new_available)
-            )
-
-        if changed:
-            sections.append(
-                "🔔 船位數量變動\n"
-                + "\n".join(changed)
-            )
-
-        if closed:
-            sections.append(
-                "🔴 已售完／截止\n"
-                + "\n".join(closed)
-            )
-
-        if sections:
-            taipei_time = datetime.now(
-                ZoneInfo("Asia/Taipei")
-            ).strftime("%H:%M")
-
-            total = (
-                len(new_available)
-                + len(changed)
-                + len(closed)
-            )
-
-            message = (
-                "🛶 高千穗船位更新\n"
-                "━━━━━━━━━━━━━━\n"
-                + "\n\n".join(sections)
-                + "\n\n━━━━━━━━━━━━━━\n"
-                + f"本次共 {total} 個時段變動\n"
-                + f"更新時間：{taipei_time}"
-            )
-
-            notify(message)
-
-        else:
-            print("本次沒有船位變動，不發送通知。")
-
+    # 保留完整狀態，供 Gmail 通知程式讀取
     STATE_FILE.write_text(
         json.dumps(current, ensure_ascii=False, indent=2),
         encoding="utf-8"
     )
 
+    available_count = sum(
+        1 for item in current.values()
+        if item.get("status") == "available"
+    )
+
     print("檢查完成，共", len(current), "個時段。")
+    print("目前可預約時段：", available_count, "個。")
 
 
 if __name__ == "__main__":
