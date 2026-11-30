@@ -5,13 +5,13 @@
     "time": "08:30 - 09:00"
   },
   "2026/12/06 09:00:00": {
-    "status": "closed",
-    "boats": 0,
+    "status": "available",
+    "boats": 1,
     "time": "09:00 - 09:30"
   },
   "2026/12/06 09:30:00": {
-    "status": "available",
-    "boats": 1,
+    "status": "closed",
+    "boats": 0,
     "time": "09:30 - 10:00"
   },
   "2026/12/06 10:00:00": {
